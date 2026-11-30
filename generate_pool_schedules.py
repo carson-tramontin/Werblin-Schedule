@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""
-Rutgers SWRC Pool Schedule Generator
-
-Reads pool-only hours from the official Rutgers Recreation calendar,
-updates the supplied PowerPoint templates, and exports separate PDFs.
-
-Calendar safeguards:
-- Loads every month touched by the requested Monday-Sunday week.
-- Verifies the displayed month after every navigation click.
-- Stops if a month cannot be loaded or verified.
-- Never assumes a month was checked just because the page opened.
-
-Operating rule:
-- Once every required month has been loaded, a day with no matching
-  pool entries is displayed as CLOSED.
-
-The PowerPoint templates and their existing layout are preserved.
-"""
+"""Rutgers SWRC Pool Schedule Generator."""
 
 import argparse
 import re
@@ -61,18 +44,12 @@ TIME_RANGE_RE = re.compile(
     re.I,
 )
 
-WEEKDAYS = [
-    "Monday", "Tuesday", "Wednesday", "Thursday",
-    "Friday", "Saturday", "Sunday",
-]
 
-
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
 # Date and time parsing
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
 
 def normalize_time(value):
-    """Normalize calendar time text to a readable format."""
     value = re.sub(r"\s+", " ", value.strip().lower())
     value = value.replace(".", "")
     parsed = datetime.strptime(value, "%I:%M %p")
@@ -93,40 +70,7 @@ def parse_time_range(line):
     return f"{start} - {end}"
 
 
-def month_distance(first, second):
-    """Return the signed number of months from first to second."""
-    return (
-        (second.year - first.year) * 12
-        + second.month - first.month
-    )
-
-
-def next_month(value):
-    """Return the first day of the month following value."""
-    if value.month == 12:
-        return date(value.year + 1, 1, 1)
-    return date(value.year, value.month + 1, 1)
-
-
-def previous_month(value):
-    """Return the first day of the month before value."""
-    if value.month == 1:
-        return date(value.year - 1, 12, 1)
-    return date(value.year, value.month - 1, 1)
-
-
-def month_label(value):
-    return value.strftime("%B %Y")
-
-
 def parse_date_from_line(line, week_start):
-    """
-    Return a date found in a calendar line.
-
-    Rutgers sometimes displays dates without a year. In that case,
-    choose the year that places the date closest to the requested week.
-    This handles weeks crossing December and January.
-    """
     iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", line)
 
     if iso:
@@ -139,7 +83,7 @@ def parse_date_from_line(line, week_start):
         except ValueError:
             return None
 
-    month_match = re.search(
+    match = re.search(
         r"\b(January|February|March|April|May|June|July|August|"
         r"September|October|November|December)\s+"
         r"(\d{1,2})(?:,?\s+(\d{4}))?\b",
@@ -147,23 +91,20 @@ def parse_date_from_line(line, week_start):
         re.I,
     )
 
-    if not month_match:
+    if not match:
         return None
 
-    month = datetime.strptime(
-        month_match.group(1), "%B"
-    ).month
-    day = int(month_match.group(2))
+    month = datetime.strptime(match.group(1), "%B").month
+    day = int(match.group(2))
 
-    explicit_year = month_match.group(3)
-    if explicit_year:
+    if match.group(3):
         try:
-            return date(int(explicit_year), month, day)
+            return date(int(match.group(3)), month, day)
         except ValueError:
             return None
 
     week_end = week_start + timedelta(days=6)
-    possible_dates = []
+    candidates = []
 
     for year in (
         week_start.year - 1,
@@ -182,22 +123,197 @@ def parse_date_from_line(line, week_start):
         else:
             distance = 0
 
-        possible_dates.append((distance, candidate))
+        candidates.append((distance, candidate))
 
-    if not possible_dates:
+    if not candidates:
         return None
 
-    possible_dates.sort(key=lambda item: item[0])
-    return possible_dates[0][1]
+    return min(candidates, key=lambda item: item[0])[1]
 
+
+# ------------------------------------------------------------
+# Calendar month navigation
+# ------------------------------------------------------------
+
+def next_month(value):
+    if value.month == 12:
+        return date(value.year + 1, 1, 1)
+    return date(value.year, value.month + 1, 1)
+
+
+def previous_month(value):
+    if value.month == 1:
+        return date(value.year - 1, 12, 1)
+    return date(value.year, value.month - 1, 1)
+
+
+def month_distance(first, second):
+    return (
+        (second.year - first.year) * 12
+        + second.month - first.month
+    )
+
+
+def month_label(value):
+    return value.strftime("%B %Y")
+
+
+def read_displayed_month(page):
+    heading = page.locator(".fc-center h2")
+
+    if heading.count() == 0:
+        raise RuntimeError("Rutgers calendar month heading was not found.")
+
+    label = re.sub(r"\s+", " ", heading.inner_text().strip())
+
+    try:
+        return datetime.strptime(label, "%B %Y").date()
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Could not understand calendar month: {label}"
+        ) from exc
+
+
+def navigate_to_month(page, target_month):
+    current = read_displayed_month(page)
+
+    if abs(month_distance(current, target_month)) > 120:
+        raise RuntimeError("Requested month is too far away to navigate safely.")
+
+    while current != target_month:
+        if current < target_month:
+            button = page.locator("button.fc-next-button")
+            expected = next_month(current)
+        else:
+            button = page.locator("button.fc-prev-button")
+            expected = previous_month(current)
+
+        if button.count() == 0 or not button.is_visible():
+            raise RuntimeError("Calendar navigation button was not found.")
+
+        button.click()
+
+        expected_label = month_label(expected)
+
+        try:
+            page.wait_for_function(
+                """
+                (expected) => {
+                    const heading = document.querySelector(".fc-center h2");
+                    return heading &&
+                        heading.textContent.trim() === expected;
+                }
+                """,
+                arg=expected_label,
+                timeout=15000,
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                f"Calendar did not change to {expected_label}."
+            ) from exc
+
+        page.wait_for_timeout(1200)
+        current = read_displayed_month(page)
+
+        if current != expected:
+            raise RuntimeError(
+                f"Expected {expected_label}, found {month_label(current)}."
+            )
+
+
+def get_month_text(page, expected_month):
+    actual = read_displayed_month(page)
+
+    if actual != expected_month:
+        raise RuntimeError(
+            f"Expected {month_label(expected_month)}, "
+            f"but calendar shows {month_label(actual)}."
+        )
+
+    view = page.locator(".fc-view-container")
+
+    if view.count() == 0:
+        raise RuntimeError("Calendar event view was not found.")
+
+    text = view.inner_text(timeout=15000).strip()
+    empty_message = page.locator(".fc-list-empty").count() > 0
+
+    if not text and not empty_message:
+        raise RuntimeError(
+            f"Calendar content for {month_label(expected_month)} "
+            "was empty. Refusing to assume the pools are closed."
+        )
+
+    print(f"Verified calendar month: {month_label(expected_month)}")
+    return text
+
+
+def fetch_calendar_text(week_start):
+    week_end = week_start + timedelta(days=6)
+
+    required_months = []
+    current = week_start.replace(day=1)
+    last_month = week_end.replace(day=1)
+
+    while current <= last_month:
+        required_months.append(current)
+        current = next_month(current)
+
+    print("Opening Rutgers Recreation calendar...")
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+
+        try:
+            page = browser.new_page()
+            page.goto(
+                CALENDAR_URL,
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+
+            page.locator(
+                "button.fc-next-button"
+            ).wait_for(state="visible", timeout=30000)
+
+            page.locator(
+                ".fc-center h2"
+            ).wait_for(state="visible", timeout=30000)
+
+            page.locator(
+                ".fc-view-container"
+            ).wait_for(state="attached", timeout=30000)
+
+            page.wait_for_timeout(2000)
+
+            navigate_to_month(page, required_months[0])
+
+            collected = []
+
+            for index, month in enumerate(required_months):
+                if index:
+                    navigate_to_month(page, month)
+
+                month_text = get_month_text(page, month)
+                collected.append(
+                    f"\n{month_label(month)}\n{month_text}"
+                )
+
+            if len(collected) != len(required_months):
+                raise RuntimeError("Not all requested months were retrieved.")
+
+            print(f"Retrieved {len(collected)} calendar month(s).")
+            return "\n".join(collected)
+
+        finally:
+            browser.close()
+
+
+# ------------------------------------------------------------
+# Event parsing
+# ------------------------------------------------------------
 
 def parse_calendar(text, week_start):
-    """
-    Parse dated calendar sections and pool event lines.
-
-    Dates without a year are assigned to the year nearest the
-    requested week, including across a December/January boundary.
-    """
     events = []
     current_date = None
 
@@ -217,6 +333,7 @@ def parse_calendar(text, week_start):
             continue
 
         event_date = parsed_date or current_date
+
         if event_date is None:
             continue
 
@@ -224,18 +341,16 @@ def parse_calendar(text, week_start):
             if not pool_info["match"].search(line):
                 continue
 
-            time_range = parse_time_range(line)
-            if not time_range:
-                continue
+            hours = parse_time_range(line)
 
-            events.append({
-                "date": event_date,
-                "pool": pool_key,
-                "hours": time_range,
-                "source_line": line,
-            })
+            if hours:
+                events.append({
+                    "date": event_date,
+                    "pool": pool_key,
+                    "hours": hours,
+                    "source_line": line,
+                })
 
-    # Remove duplicate entries.
     unique = {}
 
     for event in events:
@@ -250,225 +365,6 @@ def parse_calendar(text, week_start):
     return list(unique.values())
 
 
-# ---------------------------------------------------------------------
-# Rutgers calendar navigation and retrieval
-# ---------------------------------------------------------------------
-
-def read_displayed_month(page):
-    """Read the month and year shown in the FullCalendar heading."""
-    heading = page.locator(".fc-center h2")
-
-    if heading.count() == 0:
-        raise RuntimeError(
-            "Could not find the Rutgers calendar month heading "
-            "(.fc-center h2). The calendar layout may have changed."
-        )
-
-    label = re.sub(r"\s+", " ", heading.inner_text().strip())
-
-    try:
-        return datetime.strptime(label, "%B %Y").date()
-    except ValueError as exc:
-        raise RuntimeError(
-            f"Could not understand the displayed calendar month: "
-            f"{label!r}"
-        ) from exc
-
-
-def navigate_to_month(page, target_month):
-    """
-    Navigate with the confirmed FullCalendar previous/next buttons.
-
-    Every click must result in the exact expected month heading.
-    """
-    current_month = read_displayed_month(page)
-    clicks_needed = abs(month_distance(current_month, target_month))
-
-    if clicks_needed > 120:
-        raise RuntimeError(
-            "The requested week is more than 120 months away from "
-            "the calendar's starting month. Refusing excessive navigation."
-        )
-
-    while current_month != target_month:
-        if current_month < target_month:
-            button = page.locator("button.fc-next-button")
-            expected_month = next_month(current_month)
-        else:
-            button = page.locator("button.fc-prev-button")
-            expected_month = previous_month(current_month)
-
-        if button.count() == 0 or not button.is_visible():
-            raise RuntimeError(
-                "Could not find the calendar month navigation button."
-            )
-
-        button.click()
-
-        expected_label = month_label(expected_month)
-
-        try:
-            page.wait_for_function(
-                """
-                (expected) => {
-                    const heading =
-                        document.querySelector(".fc-center h2");
-                    return heading &&
-                        heading.textContent.trim() === expected;
-                }
-                """,
-                arg=expected_label,
-                timeout=15000,
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Clicked the calendar navigation button, but the "
-                f"calendar did not change to {expected_label}. "
-                "No schedules were generated."
-            ) from exc
-
-        # Allow the calendar's event list to finish refreshing.
-        page.wait_for_timeout(1500)
-        current_month = read_displayed_month(page)
-
-        if current_month != expected_month:
-            raise RuntimeError(
-                f"Calendar navigation mismatch. Expected "
-                f"{expected_label}, but found {month_label(current_month)}."
-            )
-
-
-def get_month_text(page, expected_month):
-    """
-    Capture the rendered calendar for one month.
-
-    The heading must match the requested month, and the calendar
-    view must exist. An empty list is accepted only when the calendar
-    explicitly displays its empty-list message.
-    """
-    expected_label = month_label(expected_month)
-
-    actual_month = read_displayed_month(page)
-    if actual_month != expected_month:
-        raise RuntimeError(
-            f"Calendar month verification failed. Expected "
-            f"{expected_label}, found {month_label(actual_month)}."
-        )
-
-    view = page.locator(".fc-view-container")
-
-    if view.count() == 0:
-        raise RuntimeError(
-            f"The calendar view was missing for {expected_label}."
-        )
-
-    view_text = view.inner_text(timeout=15000).strip()
-
-    # FullCalendar's list view may legitimately have no events.
-    empty_message = page.locator(".fc-list-empty").count() > 0
-
-    if not view_text and not empty_message:
-        raise RuntimeError(
-            f"The calendar content for {expected_label} was empty "
-            "and did not show the calendar's normal empty-list message. "
-            "Refusing to assume the pools are closed."
-        )
-
-    print(f"Verified calendar month: {expected_label}")
-
-    return view_text
-
-
-def months_for_week(week_start):
-    """Return every first-of-month date touched by the requested week."""
-    week_end = week_start + timedelta(days=6)
-    months = []
-
-    current = week_start.replace(day=1)
-    final_month = week_end.replace(day=1)
-
-    while current <= final_month:
-        months.append(current)
-        current = next_month(current)
-
-    return months
-
-
-def fetch_calendar_text(week_start):
-    """
-    Open the Rutgers calendar and retrieve every month needed
-    for the requested Monday-Sunday week.
-    """
-    required_months = months_for_week(week_start)
-    first_month = required_months[0]
-
-    print("Opening the official Rutgers Recreation calendar...")
-
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-
-        try:
-            page = browser.new_page()
-            page.goto(
-                CALENDAR_URL,
-                wait_until="domcontentloaded",
-                timeout=60000,
-            )
-
-            # These selectors were confirmed from the user's
-            # Rutgers calendar screenshot and Chrome Elements panel.
-            page.locator(
-                "button.fc-next-button"
-            ).wait_for(state="visible", timeout=30000)
-
-            page.locator(
-                ".fc-center h2"
-            ).wait_for(state="visible", timeout=30000)
-
-            page.locator(
-                ".fc-view-container"
-            ).wait_for(state="attached", timeout=30000)
-
-            page.wait_for_timeout(2000)
-
-            # Start at the first month of the requested week.
-            navigate_to_month(page, first_month)
-
-            collected_months = []
-
-            for index, requested_month in enumerate(required_months):
-                if index > 0:
-                    navigate_to_month(page, requested_month)
-
-                month_text = get_month_text(
-                    page, requested_month
-                )
-
-                collected_months.append(
-                    f"\n{month_label(requested_month)}\n"
-                    f"{month_text}"
-                )
-
-            if len(collected_months) != len(required_months):
-                raise RuntimeError(
-                    "Not every required calendar month was retrieved."
-                )
-
-            print(
-                f"Successfully retrieved {len(collected_months)} "
-                "calendar month(s)."
-            )
-
-            return "\n".join(collected_months)
-
-        finally:
-            browser.close()
-
-
-# ---------------------------------------------------------------------
-# Week and pool event handling
-# ---------------------------------------------------------------------
-
 def monday_date(value):
     try:
         result = date.fromisoformat(value)
@@ -479,38 +375,34 @@ def monday_date(value):
 
     if result.weekday() != 0:
         raise argparse.ArgumentTypeError(
-            f"{result.isoformat()} is not a Monday. "
-            "Choose the Monday of the schedule week."
+            f"{result} is not a Monday."
         )
 
     return result
 
 
 def pool_events_for_week(events, pool_key, week_start):
-    end_date = week_start + timedelta(days=6)
+    week_end = week_start + timedelta(days=6)
 
     return [
         event for event in events
         if event["pool"] == pool_key
-        and week_start <= event["date"] <= end_date
+        and week_start <= event["date"] <= week_end
     ]
 
 
-# ---------------------------------------------------------------------
-# Time-range merging and display
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
+# Time merging and single-line formatting
+# ------------------------------------------------------------
 
 def time_to_minutes(value):
-    """Convert a normalized time to minutes after midnight."""
     parsed = datetime.strptime(value.strip().upper(), "%I:%M %p")
     return parsed.hour * 60 + parsed.minute
 
 
 def format_display_time(minutes):
-    """Format minutes compactly, e.g. 10AM or 4:30PM."""
-    minutes = minutes % (24 * 60)
+    minutes %= 24 * 60
     hour24, minute = divmod(minutes, 60)
-
     suffix = "AM" if hour24 < 12 else "PM"
     hour12 = hour24 % 12 or 12
 
@@ -521,21 +413,17 @@ def format_display_time(minutes):
 
 
 def merge_time_ranges(hours):
-    """Merge overlapping or back-to-back ranges; preserve real gaps."""
     ranges = []
 
     for value in hours:
         match = TIME_RANGE_RE.search(value)
+
         if not match:
             continue
 
         try:
-            start = time_to_minutes(
-                normalize_time(match.group("start"))
-            )
-            end = time_to_minutes(
-                normalize_time(match.group("end"))
-            )
+            start = time_to_minutes(normalize_time(match.group("start")))
+            end = time_to_minutes(normalize_time(match.group("end")))
         except ValueError:
             continue
 
@@ -557,24 +445,96 @@ def merge_time_ranges(hours):
             merged.append([start, end])
 
     return [
-        f"{format_display_time(start)} - "
-        f"{format_display_time(end)}"
+        f"{format_display_time(start)} - {format_display_time(end)}"
         for start, end in merged
     ]
 
 
-# ---------------------------------------------------------------------
-# PowerPoint template editing
-# ---------------------------------------------------------------------
+def display_for_day(day_events):
+    hours = [
+        event["hours"]
+        for event in day_events
+        if event.get("hours")
+    ]
 
-def set_centered_text(shape, replacement):
-    """Update an existing text box without changing its design."""
+    merged = merge_time_ranges(hours)
+
+    if not merged:
+        return "CLOSED"
+
+    # IMPORTANT: Separate sessions stay on ONE line.
+    # Spaces separate sessions; no newline is inserted.
+    return "     ".join(merged)
+
+
+# ------------------------------------------------------------
+# Shared font sizing and PowerPoint formatting
+# ------------------------------------------------------------
+
+def estimate_text_width_units(text):
+    """
+    Estimate the relative width of a line in font-size units.
+    This allows the longest day to determine one shared font size.
+    """
+    total = 0.0
+
+    for char in text:
+        if char == " ":
+            total += 0.28
+        elif char in "ilI.,:;!|'":
+            total += 0.28
+        elif char in "MW@":
+            total += 0.85
+        elif char in "ABCDEFGHJKLMNOPQRSTUVWXYZ":
+            total += 0.65
+        elif char.isdigit():
+            total += 0.58
+        elif char == "-":
+            total += 0.38
+        else:
+            total += 0.55
+
+    return max(total, 1.0)
+
+
+def calculate_shared_font_size(boxes, displays):
+    """
+    Calculate one font size that fits every day's line.
+    The longest/widest line controls the size for the whole week.
+    """
+    available_sizes = []
+
+    for shape, text in zip(boxes, displays):
+        available_width_points = (
+            shape.width / 12700
+            - 0.12 * 72
+        )
+
+        width_units = estimate_text_width_units(text)
+
+        # A little extra safety margin prevents text touching box edges.
+        size = (available_width_points / width_units) * 0.92
+        available_sizes.append(size)
+
+    if not available_sizes:
+        return 18
+
+    # Keep the entire week consistent, while avoiding excessively
+    # small text if a very unusual line appears.
+    shared_size = min(available_sizes)
+    return max(10, min(30, shared_size))
+
+
+def set_centered_text(shape, replacement, font_size):
+    """Update the existing text box while retaining its template styling."""
     if not shape.has_text_frame:
         return
 
     text_frame = shape.text_frame
     text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-    text_frame.word_wrap = True
+
+    # Critical: do not allow PowerPoint to wrap the second session.
+    text_frame.word_wrap = False
 
     text_frame.margin_top = Inches(0.04)
     text_frame.margin_bottom = Inches(0.04)
@@ -589,14 +549,18 @@ def set_centered_text(shape, replacement):
     ]
 
     if existing_runs:
+        # Reuse the original run to retain its font face, color,
+        # bolding, and other template styling.
         first_run = existing_runs[0]
         first_run.text = replacement
+        first_run.font.size = Pt(font_size)
 
         for run in existing_runs[1:]:
             run.text = ""
     else:
         first_run = paragraphs[0].add_run()
         first_run.text = replacement
+        first_run.font.size = Pt(font_size)
 
     for paragraph in paragraphs:
         paragraph.alignment = PP_ALIGN.CENTER
@@ -605,19 +569,19 @@ def set_centered_text(shape, replacement):
         paragraph.line_spacing = 1.0
 
 
+# ------------------------------------------------------------
+# PowerPoint template editing
+# ------------------------------------------------------------
+
 def update_template(pool_key, week_start, events):
-    """Update the seven known hours boxes without changing the design."""
-
     if pool_key not in POOLS:
-        raise RuntimeError(f"Unknown pool key: {pool_key}")
+        raise RuntimeError(f"Unknown pool: {pool_key}")
 
-    label = POOLS[pool_key]["label"]
-    template = POOLS[pool_key]["template"]
+    pool_info = POOLS[pool_key]
+    template = pool_info["template"]
 
     if not template.is_file():
-        raise RuntimeError(
-            f"Template not found: {template.name}"
-        )
+        raise RuntimeError(f"Template not found: {template.name}")
 
     presentation = Presentation(str(template))
 
@@ -644,8 +608,7 @@ def update_template(pool_key, week_start, events):
 
     if missing:
         raise RuntimeError(
-            f"Template {template.name} is missing expected "
-            f"hours boxes: {sorted(missing)}"
+            f"Missing hours boxes in {template.name}: {sorted(missing)}"
         )
 
     ordered_boxes = [
@@ -662,50 +625,48 @@ def update_template(pool_key, week_start, events):
 
     for event in events:
         if event.get("pool") == pool_key:
-            events_by_date.setdefault(
-                event["date"], []
-            ).append(event)
+            events_by_date.setdefault(event["date"], []).append(event)
 
-    for day, shape in zip(days, ordered_boxes):
-        day_events = events_by_date.get(day, [])
+    # Build all seven lines before setting font sizes.
+    displays = [
+        display_for_day(events_by_date.get(day, []))
+        for day in days
+    ]
 
-        hours = [
-            event["hours"]
-            for event in day_events
-            if event.get("hours")
-        ]
+    # One shared font size across every day of the week.
+    shared_font_size = calculate_shared_font_size(
+        ordered_boxes,
+        displays,
+    )
 
-        merged_hours = merge_time_ranges(hours)
+    print(
+        f"{pool_info['label']} shared font size: "
+        f"{shared_font_size:.1f} pt"
+    )
 
-        if not merged_hours:
-            # All required calendar months have already been verified.
-            # The user's rule is that no pool entry means CLOSED.
-            display = "CLOSED"
-        else:
-            # Separate operating sessions remain on separate lines.
-            # Adjacent sessions have already been merged.
-            display = "\n".join(merged_hours)
-
-        set_centered_text(shape, display)
+    for shape, display in zip(ordered_boxes, displays):
+        set_centered_text(
+            shape,
+            display,
+            shared_font_size,
+        )
 
     OUTPUT.mkdir(parents=True, exist_ok=True)
 
-    safe_pool_name = label.replace(" ", "_")
+    safe_name = pool_info["label"].replace(" ", "_")
     pptx_path = (
-        OUTPUT
-        / f"{safe_pool_name}_{week_start.isoformat()}.pptx"
+        OUTPUT / f"{safe_name}_{week_start.isoformat()}.pptx"
     )
 
     presentation.save(str(pptx_path))
     return pptx_path
 
 
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
 # PDF export
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
 
 def export_pdf(pptx_path):
-    """Export a PowerPoint file to PDF using LibreOffice."""
     result = subprocess.run(
         [
             "libreoffice",
@@ -731,9 +692,9 @@ def export_pdf(pptx_path):
     return pdf_path
 
 
-# ---------------------------------------------------------------------
-# Main workflow
-# ---------------------------------------------------------------------
+# ------------------------------------------------------------
+# Main
+# ------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser()
@@ -743,9 +704,7 @@ def main():
     parser.add_argument("--patio", default="true")
 
     args = parser.parse_args()
-
     week_start = monday_date(args.week_start)
-    week_end = week_start + timedelta(days=6)
 
     selected = []
 
@@ -756,26 +715,21 @@ def main():
         selected.append("patio")
 
     if not selected:
-        raise RuntimeError(
-            "No pool was selected for generation."
-        )
+        raise RuntimeError("No pool was selected.")
+
+    week_end = week_start + timedelta(days=6)
 
     print(f"Reading official calendar: {CALENDAR_URL}")
-    print(
-        f"Requested week: {week_start} through {week_end}"
-    )
+    print(f"Requested week: {week_start} through {week_end}")
 
-    # Retrieve and verify all months before parsing or generating.
+    # Fetch every month touched by the requested week.
     text = fetch_calendar_text(week_start)
     events = parse_calendar(text, week_start)
 
-    # Do not generate schedules if the calendar produced no identifiable
-    # SWRC pool events anywhere in the retrieved months.
     if not events:
         raise RuntimeError(
             "No dated SWRC pool events were parsed from the "
-            "verified calendar months. The calendar layout may "
-            "have changed. No schedules were created."
+            "verified calendar months. No schedules were created."
         )
 
     print(f"Parsed {len(events)} dated SWRC pool event(s).")
@@ -784,7 +738,9 @@ def main():
 
     for pool_key in selected:
         week_events = pool_events_for_week(
-            events, pool_key, week_start
+            events,
+            pool_key,
+            week_start,
         )
 
         print(
@@ -804,10 +760,6 @@ def main():
         print(f"Created PDF: {pdf_path}")
 
     print("Generation finished.")
-    print(
-        "Review the PDFs before posting, especially days "
-        "marked CLOSED."
-    )
 
 
 if __name__ == "__main__":
