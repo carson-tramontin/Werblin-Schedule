@@ -64,7 +64,28 @@
       border: 1px solid #b8c0ca;
       border-radius: 6px;
       font: inherit;
+      margin-bottom: 12px;
+    }
+
+    .week-navigation {
+      display: flex;
+      gap: 8px;
       margin-bottom: 20px;
+    }
+
+    .week-navigation button {
+      flex: 1;
+      width: auto;
+      margin-top: 0;
+      padding: 11px 8px;
+      background: #f1f3f6;
+      color: #303b48;
+      border: 1px solid #d8dee7;
+      font-size: 14px;
+    }
+
+    .week-navigation button:hover {
+      background: #e4e8ed;
     }
 
     .pool-option {
@@ -133,6 +154,12 @@
     }
 
     a { overflow-wrap: anywhere; }
+
+    @media (max-width: 480px) {
+      .week-navigation {
+        flex-direction: column;
+      }
+    }
   </style>
 </head>
 <body>
@@ -147,6 +174,12 @@
 
       <label for="weekStart">Week starting (Monday)</label>
       <input type="date" id="weekStart" required>
+
+      <div class="week-navigation">
+        <button id="previousWeekButton" type="button">← Previous Week</button>
+        <button id="currentWeekButton" type="button">Current Week</button>
+        <button id="nextWeekButton" type="button">Next Week →</button>
+      </div>
 
       <label>Choose which schedules to generate</label>
 
@@ -197,23 +230,65 @@
     const olympicInput = document.getElementById("olympic");
     const patioInput = document.getElementById("patio");
     const generateButton = document.getElementById("generateButton");
+    const previousWeekButton = document.getElementById("previousWeekButton");
+    const currentWeekButton = document.getElementById("currentWeekButton");
+    const nextWeekButton = document.getElementById("nextWeekButton");
     const statusBox = document.getElementById("status");
     const downloadsBox = document.getElementById("downloads");
+
+    function formatLocalDate(date) {
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, "0");
+      const day = String(date.getDate()).padStart(2, "0");
+
+      return `${year}-${month}-${day}`;
+    }
 
     function getLocalMonday() {
       const today = new Date();
       const day = today.getDay();
       const daysSinceMonday = (day + 6) % 7;
+
       today.setDate(today.getDate() - daysSinceMonday);
 
-      const year = today.getFullYear();
-      const month = String(today.getMonth() + 1).padStart(2, "0");
-      const date = String(today.getDate()).padStart(2, "0");
+      return formatLocalDate(today);
+    }
 
-      return `${year}-${month}-${date}`;
+    function getSelectedMonday() {
+      if (!weekInput.value) {
+        return new Date(`${getLocalMonday()}T12:00:00`);
+      }
+
+      const [year, month, day] = weekInput.value.split("-").map(Number);
+      return new Date(year, month - 1, day, 12, 0, 0);
+    }
+
+    function changeWeek(numberOfWeeks) {
+      const selectedDate = getSelectedMonday();
+      selectedDate.setDate(selectedDate.getDate() + (numberOfWeeks * 7));
+
+      weekInput.value = formatLocalDate(selectedDate);
+
+      downloadsBox.replaceChildren();
+      showStatus("Week updated. Choose your pools and generate the schedules.");
     }
 
     weekInput.value = getLocalMonday();
+
+    previousWeekButton.addEventListener("click", () => {
+      changeWeek(-1);
+    });
+
+    nextWeekButton.addEventListener("click", () => {
+      changeWeek(1);
+    });
+
+    currentWeekButton.addEventListener("click", () => {
+      weekInput.value = getLocalMonday();
+
+      downloadsBox.replaceChildren();
+      showStatus("Returned to the current week. Choose your pools and generate the schedules.");
+    });
 
     function showStatus(message, className = "") {
       statusBox.className = className;
