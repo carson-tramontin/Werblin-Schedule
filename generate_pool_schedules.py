@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """
 Rutgers SWRC Pool Schedule Generator
