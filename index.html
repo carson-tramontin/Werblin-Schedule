@@ -50,56 +50,36 @@
 
     h2 { margin-top: 0; font-size: 20px; }
 
-    label {
-      display: block;
-      margin-bottom: 8px;
-      font-weight: 700;
+    .week-selector {
+      text-align: center;
+      padding: 8px 0 22px;
     }
 
-    input[type="date"] {
-      display: block;
-      width: 100%;
-      max-width: 320px;
-      padding: 11px;
-      border: 1px solid #b8c0ca;
-      border-radius: 6px;
-      font: inherit;
-      margin-bottom: 12px;
+    .week-label {
+      color: #596675;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      margin-bottom: 9px;
+    }
+
+    #weekDisplay {
+      font-size: 25px;
+      font-weight: 700;
+      line-height: 1.3;
+      color: #202a35;
+    }
+
+    #weekDays {
+      color: #596675;
+      font-size: 14px;
+      margin-top: 6px;
     }
 
     .week-navigation {
       display: flex;
-      gap: 8px;
-      margin-bottom: 20px;
-    }
-
-    .week-navigation button {
-      flex: 1;
-      width: auto;
-      margin-top: 0;
-      padding: 11px 8px;
-      background: #f1f3f6;
-      color: #303b48;
-      border: 1px solid #d8dee7;
-      font-size: 14px;
-    }
-
-    .week-navigation button:hover {
-      background: #e4e8ed;
-    }
-
-    .pool-option {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 14px 0;
-      font-weight: 400;
-    }
-
-    .pool-option input {
-      width: 18px;
-      height: 18px;
-      accent-color: #cc0033;
+      gap: 12px;
+      margin-bottom: 10px;
     }
 
     button {
@@ -115,8 +95,57 @@
       cursor: pointer;
     }
 
-    button:hover { background: #a9002a; }
-    button:disabled { opacity: .6; cursor: wait; }
+    .week-navigation button {
+      flex: 1;
+      margin-top: 0;
+      padding: 13px 10px;
+      background: #f1f3f6;
+      color: #303b48;
+      border: 1px solid #d8dee7;
+      font-size: 14px;
+    }
+
+    .week-navigation button:hover:not(:disabled) {
+      background: #e4e8ed;
+    }
+
+    .current-week-button {
+      max-width: 220px;
+      display: block;
+      margin: 0 auto 24px;
+      padding: 11px 18px;
+      background: white;
+      color: #a00029;
+      border: 1px solid #cc0033;
+      font-size: 14px;
+    }
+
+    .current-week-button:hover:not(:disabled) {
+      background: #fff4f6;
+    }
+
+    button:hover:not(:disabled) {
+      background: #a9002a;
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
+    .pool-option {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 14px 0;
+      font-weight: 400;
+    }
+
+    .pool-option input {
+      width: 18px;
+      height: 18px;
+      accent-color: #cc0033;
+    }
 
     #status {
       margin-top: 18px;
@@ -156,8 +185,17 @@
     a { overflow-wrap: anywhere; }
 
     @media (max-width: 480px) {
-      .week-navigation {
-        flex-direction: column;
+      body { padding: 20px 12px; }
+
+      section { padding: 20px; }
+
+      #weekDisplay { font-size: 21px; }
+
+      .week-navigation { gap: 8px; }
+
+      .week-navigation button {
+        font-size: 13px;
+        padding: 12px 5px;
       }
     }
   </style>
@@ -172,14 +210,27 @@
     <section>
       <h2>Generate schedules</h2>
 
-      <label for="weekStart">Week starting (Monday)</label>
-      <input type="date" id="weekStart" required>
+      <div class="week-selector">
+        <div class="week-label">SELECTED WEEK</div>
+        <div id="weekDisplay"></div>
+        <div id="weekDays">Monday – Sunday</div>
+      </div>
 
       <div class="week-navigation">
-        <button id="previousWeekButton" type="button">← Previous Week</button>
-        <button id="currentWeekButton" type="button">Current Week</button>
-        <button id="nextWeekButton" type="button">Next Week →</button>
+        <button id="previousWeekButton" type="button">
+          ← Previous Week
+        </button>
+        <button id="nextWeekButton" type="button">
+          Next Week →
+        </button>
       </div>
+
+      <button
+        id="currentWeekButton"
+        class="current-week-button"
+        type="button">
+        Current Week
+      </button>
 
       <label>Choose which schedules to generate</label>
 
@@ -199,10 +250,12 @@
         should be flagged rather than guessed.
       </p>
 
-      <button id="generateButton" type="button">Generate PDF schedules</button>
+      <button id="generateButton" type="button">
+        Generate PDF schedules
+      </button>
 
       <div id="status" role="status" aria-live="polite">
-        Choose a Monday and select at least one pool to begin.
+        Choose your pools and generate the schedules.
       </div>
 
       <div id="downloads"></div>
@@ -226,17 +279,49 @@
     const WORKER_URL =
       "https://rutgers-pool-generator.carson-tramontin.workers.dev";
 
-    const weekInput = document.getElementById("weekStart");
     const olympicInput = document.getElementById("olympic");
     const patioInput = document.getElementById("patio");
+
     const generateButton = document.getElementById("generateButton");
     const previousWeekButton = document.getElementById("previousWeekButton");
-    const currentWeekButton = document.getElementById("currentWeekButton");
     const nextWeekButton = document.getElementById("nextWeekButton");
+    const currentWeekButton = document.getElementById("currentWeekButton");
+
+    const weekDisplay = document.getElementById("weekDisplay");
+    const weekDays = document.getElementById("weekDays");
     const statusBox = document.getElementById("status");
     const downloadsBox = document.getElementById("downloads");
 
-    function formatLocalDate(date) {
+    let selectedWeekStart = getLocalMonday();
+
+    function getLocalMonday() {
+      const today = new Date();
+      today.setHours(12, 0, 0, 0);
+
+      const day = today.getDay();
+      const daysSinceMonday = (day + 6) % 7;
+
+      today.setDate(today.getDate() - daysSinceMonday);
+
+      return today;
+    }
+
+    function formatDate(date) {
+      return new Intl.DateTimeFormat("en-US", {
+        month: "long",
+        day: "numeric"
+      }).format(date);
+    }
+
+    function formatFullDate(date) {
+      return new Intl.DateTimeFormat("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric"
+      }).format(date);
+    }
+
+    function formatWeekStart(date) {
       const year = date.getFullYear();
       const month = String(date.getMonth() + 1).padStart(2, "0");
       const day = String(date.getDate()).padStart(2, "0");
@@ -244,36 +329,58 @@
       return `${year}-${month}-${day}`;
     }
 
-    function getLocalMonday() {
-      const today = new Date();
-      const day = today.getDay();
-      const daysSinceMonday = (day + 6) % 7;
+    function updateWeekDisplay() {
+      const sunday = new Date(selectedWeekStart);
+      sunday.setDate(sunday.getDate() + 6);
 
-      today.setDate(today.getDate() - daysSinceMonday);
+      const sameMonth =
+        selectedWeekStart.getMonth() === sunday.getMonth() &&
+        selectedWeekStart.getFullYear() === sunday.getFullYear();
 
-      return formatLocalDate(today);
-    }
+      const sameYear =
+        selectedWeekStart.getFullYear() === sunday.getFullYear();
 
-    function getSelectedMonday() {
-      if (!weekInput.value) {
-        return new Date(`${getLocalMonday()}T12:00:00`);
+      let range;
+
+      if (sameMonth) {
+        range =
+          `${formatDate(selectedWeekStart)} – ${formatDate(sunday)}, ${sunday.getFullYear()}`;
+      } else if (sameYear) {
+        range =
+          `${formatDate(selectedWeekStart)} – ${formatFullDate(sunday)}`;
+      } else {
+        range =
+          `${formatFullDate(selectedWeekStart)} – ${formatFullDate(sunday)}`;
       }
 
-      const [year, month, day] = weekInput.value.split("-").map(Number);
-      return new Date(year, month - 1, day, 12, 0, 0);
+      weekDisplay.textContent = range;
+      weekDays.textContent = "Monday – Sunday";
     }
 
     function changeWeek(numberOfWeeks) {
-      const selectedDate = getSelectedMonday();
-      selectedDate.setDate(selectedDate.getDate() + (numberOfWeeks * 7));
+      selectedWeekStart.setDate(
+        selectedWeekStart.getDate() + (numberOfWeeks * 7)
+      );
 
-      weekInput.value = formatLocalDate(selectedDate);
-
+      updateWeekDisplay();
       downloadsBox.replaceChildren();
-      showStatus("Week updated. Choose your pools and generate the schedules.");
+
+      showStatus(
+        "Week updated. Choose your pools and generate the schedules."
+      );
     }
 
-    weekInput.value = getLocalMonday();
+    function setControlsDisabled(disabled) {
+      generateButton.disabled = disabled;
+      previousWeekButton.disabled = disabled;
+      nextWeekButton.disabled = disabled;
+      currentWeekButton.disabled = disabled;
+    }
+
+    function showStatus(message, className = "") {
+      statusBox.className = className;
+      statusBox.textContent = message;
+    }
 
     previousWeekButton.addEventListener("click", () => {
       changeWeek(-1);
@@ -284,16 +391,17 @@
     });
 
     currentWeekButton.addEventListener("click", () => {
-      weekInput.value = getLocalMonday();
+      selectedWeekStart = getLocalMonday();
+      updateWeekDisplay();
 
       downloadsBox.replaceChildren();
-      showStatus("Returned to the current week. Choose your pools and generate the schedules.");
+
+      showStatus(
+        "Returned to the current week. Choose your pools and generate the schedules."
+      );
     });
 
-    function showStatus(message, className = "") {
-      statusBox.className = className;
-      statusBox.textContent = message;
-    }
+    updateWeekDisplay();
 
     function addDownload(label, url) {
       if (typeof url !== "string" || !url.startsWith("https://")) {
@@ -351,7 +459,7 @@
           showStatus(
             `The schedule is running, but its status could not be checked: ${error.message}. You can check GitHub Actions before trying again.`
           );
-          generateButton.disabled = false;
+          setControlsDisabled(false);
           return;
         }
 
@@ -365,22 +473,27 @@
               `The workflow finished with status: ${data.conclusion}. Check GitHub Actions for details.`,
               "error"
             );
-            generateButton.disabled = false;
+            setControlsDisabled(false);
             return;
           }
 
           downloadsBox.replaceChildren();
 
           const links = data.downloads || {};
+
           if (selectedPools.olympic) {
             addDownload("Olympic Pool", links.olympic);
           }
+
           if (selectedPools.patio) {
             addDownload("Patio Pool", links.patio);
           }
 
           if (downloadsBox.children.length > 0) {
-            showStatus("Schedules generated successfully. Your PDFs are ready.", "success");
+            showStatus(
+              "Schedules generated successfully. Your PDFs are ready.",
+              "success"
+            );
           } else {
             showStatus(
               "The workflow completed, but download links were not returned. Check the workflow run and uploaded PDFs in GitHub Actions.",
@@ -388,7 +501,7 @@
             );
           }
 
-          generateButton.disabled = false;
+          setControlsDisabled(false);
           return;
         }
 
@@ -399,7 +512,7 @@
             `Schedule generation did not succeed (${data.conclusion || data.status}). Check GitHub Actions for the error details.`,
             "error"
           );
-          generateButton.disabled = false;
+          setControlsDisabled(false);
           return;
         }
 
@@ -411,35 +524,28 @@
       showStatus(
         "The workflow is taking longer than expected. Check GitHub Actions before clicking Generate again."
       );
-      generateButton.disabled = false;
+      setControlsDisabled(false);
     }
 
     generateButton.addEventListener("click", async () => {
       downloadsBox.replaceChildren();
 
-      const weekStart = weekInput.value;
+      const weekStart = formatWeekStart(selectedWeekStart);
+
       const selectedPools = {
         olympic: olympicInput.checked,
         patio: patioInput.checked
       };
 
-      if (!weekStart) {
-        showStatus("Please choose a week starting date.", "error");
-        return;
-      }
-
-      const chosenDate = new Date(`${weekStart}T12:00:00`);
-      if (chosenDate.getDay() !== 1) {
-        showStatus("Please choose a Monday as the week starting date.", "error");
-        return;
-      }
-
       if (!selectedPools.olympic && !selectedPools.patio) {
-        showStatus("Please select Olympic Pool, Patio Pool, or both.", "error");
+        showStatus(
+          "Please select Olympic Pool, Patio Pool, or both.",
+          "error"
+        );
         return;
       }
 
-      generateButton.disabled = true;
+      setControlsDisabled(true);
       showStatus("Sending your request to the schedule generator…");
 
       try {
@@ -461,18 +567,22 @@
             "GitHub may have accepted the request, but the run ID was not returned. Check GitHub Actions before submitting another request.",
             "error"
           );
-          generateButton.disabled = false;
+          setControlsDisabled(false);
           return;
         }
 
-        showStatus("Request accepted. Waiting for the PDFs to be generated…");
+        showStatus(
+          "Request accepted. Waiting for the PDFs to be generated…"
+        );
+
         await checkRun(String(data.run_id), selectedPools);
+
       } catch (error) {
         showStatus(
           `Could not start or track the schedule generation: ${error.message}`,
           "error"
         );
-        generateButton.disabled = false;
+        setControlsDisabled(false);
       }
     });
   </script>
